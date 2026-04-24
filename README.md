@@ -1,4 +1,5 @@
-# Agentic Day 1 - Context Failure vs Context Fix
+# 🚀 Day 2 Assignment
+## Routing with LangGraph (Tier-Based Support Flow)
 
 ## Setup
 # Goto Folder which you have script
@@ -18,6 +19,7 @@ pip install -r requirements.txt
 python app.py```
 
 ## What this demonstrates
-- Stateless behavior of LLMs
-- Context loss in naive invocation
-- Fix using structured message historyc
+Designed a **minimal but production-minded LangGraph workflow** that:
+- Tracks conversation state in a typed `SupportState`
+- Routes users to different paths based on **user tier** (`vip` vs `standard`)
+- Makes the routing logic **explicit, testable, and auditable**

@@ -1,80 +1,86 @@
+from typing import TypedDict, Annotated
+from langchain_core.messages import BaseMessage, SystemMessage,HumanMessage
+import operator
 from dotenv import load_dotenv
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_openai import ChatOpenAI
-from langchain_core.messages import SystemMessage,HumanMessage
+from langgraph.graph import StateGraph, END
+
 load_dotenv()
 
-llm = ChatOpenAI(model="gpt-4.1-nano",seed=6)
-# llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash",seed=6)
 
 
-resp1 = llm.invoke("We are building an AI system for processing medical insurance claims.")
+class SupportState(TypedDict):
+	messages: Annotated[list[BaseMessage], operator.add]
+	should_escalate: bool
+	issue_type: str
+	user_tier: str  # "vip" or "standard"
+	
 
-resp2 = llm.invoke("What are the main risks in this system?")
+def route_by_tier(state: SupportState) -> str:
+	"""Route based on user tier."""
+	if state.get("user_tier") == "vip":
+		return "vip_path"
+	return "standard_path"
 
-print("\n" + "*"*50)
-print(f"Response - For Question 1:")
-print("\n" + "*"*50)
+def check_user_tier_node(state: SupportState):
+	"""Decide if user is VIP or standard (mock implementation)."""
+	first_message = state["messages"][0].content.lower()
+	if "vip" in first_message or "premium" in first_message:
+		return {"user_tier": "vip"}
+	return {"user_tier": "standard"}
 
-print(f"{resp1.content}")
+def vip_agent_node(state: SupportState):
+	"""VIP path: fast lane, no escalation."""
+	# You can call an LLM here if you want.
+	# For the assignment it is fine to just set a friendly VIP response.
+	return {
+		"should_escalate": False,
+	}
 
-print("\n\n")
-print(f"Response - For Question 2:")
-print("\n" + "*"*50)
-print(f"{resp2.content}")
-print("\n" + "*"*50)
+def standard_agent_node(state: SupportState):
+	"""Standard path: may escalate."""
+	# For now, just mark should_escalate = True to simulate escalation.
+	return {
+		"should_escalate": True,
+	}
 
-'''
-The second LLM invocation may fail or behave inconsistently without conversation history because 
-most LLM APIs are stateless by default. Each request is treated as an independent call unless 
-the application explicitly passes prior context.
+def build_graph():
+	workflow = StateGraph(SupportState)
+	workflow.add_node("check_tier", check_user_tier_node)
+	workflow.add_node("vip_agent", vip_agent_node)
+	workflow.add_node("standard_agent", standard_agent_node)
+	workflow.set_entry_point("check_tier")
+	workflow.add_conditional_edges(
+		"check_tier",
+		route_by_tier,
+		{
+			"vip_path": "vip_agent",
+			"standard_path": "standard_agent",
+		},
+	)
+	workflow.add_edge("vip_agent", END)
+	workflow.add_edge("standard_agent", END)
+	return workflow.compile()
 
-No inherent memory between calls
 
-LLMs do not retain prior interactions across API calls. So if the second invocation does not include 
-the first question/response as part of its input prompt, the model has no awareness of 
-the prior context and will respond as if it is starting fresh.
+def main() -> None:
+	graph = build_graph()
 
-'''
+	vip_result = graph.invoke({
+		"messages": [HumanMessage(content="I'm a VIP customer, please check my order")],
+		"should_escalate": False,
+		"issue_type": "",
+		"user_tier": "",
+	})
+	print("VIP result:", vip_result.get("user_tier"), vip_result.get("should_escalate"))
 
-messages = [
-    SystemMessage(content="You are a senior AI architect reviewing production systems."),
-    HumanMessage(content="We are building an AI system for processing medical insurance claims."),
-    HumanMessage(content="What are the main risks in this system?")
-]
+	standard_result = graph.invoke({
+		"messages": [HumanMessage(content="Check my order status")],
+		"should_escalate": False,
+		"issue_type": "",
+		"user_tier": "",
+	})
+	print("Standard result:", standard_result.get("user_tier"), standard_result.get("should_escalate"))
 
-response_with_history = llm.invoke(messages)
 
-print("\n\n")
-print(f"Response - For messages with history:")
-print("\n" + "*"*50)
-print(f"{response_with_history.content}")
-print("\n" + "*"*50)
-
-"""
-Reflection:
-
-1. Why did string-based invocation fail?
-   String-based invocation fails because each LLM call is stateless.
-   The second question ("What are the main risks?") depends on the context
-   from the first prompt, but that context is not passed, so the model
-   treats it as an independent query.
-
-2. Why does message-based invocation work?
-   Passing a list of `SystemMessage` and `HumanMessage` objects gives the model full context of
-   the conversation. LangChain knows how to serialize these typed message objects into the correct
-   API format (e.g., role/content pairs). The model receives a structured conversation history
-   and can respond coherently, aware of everything said so far in the thread.
-
-3. What would break in a production AI system if we ignore message history?
-   - Loss of context: The model doesn't know what "this system" refers to without prior context.
-
-   - Inconsistent responses: Each call is stateless, so the model may give contradictory or
-     irrelevant answers across a multi-turn conversation.
-
-   - Poor user experience: In workflows like claims processing or medical triage, losing context
-     mid-conversation can lead to incorrect decisions, repeated prompting, and user frustration.
-
-   - Security/compliance gaps: Important system instructions (e.g., from SystemMessage) won't be
-     re-applied in follow-up calls, potentially bypassing guardrails or compliance requirements.
-"""
+if __name__ == "__main__":
+	main()
